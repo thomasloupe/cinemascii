@@ -264,38 +264,74 @@ def frame_reader(ffmpeg_exe, path, cols, rows, fps):
 # --------------------------------------------------------------------------- #
 # Frame -> ASCII
 # --------------------------------------------------------------------------- #
+def frame_arrays(buf, cols, rows):
+    """Return (luma float32 HxW, rgb int32 HxWx3) for one raw rgb24 frame."""
+    a = np.frombuffer(buf, dtype=np.uint8).reshape(rows, cols, 3)
+    rgb = a.astype(np.int32)
+    luma = (a[:, :, 0] * 0.299 + a[:, :, 1] * 0.587
+            + a[:, :, 2] * 0.114).astype(np.float32)
+    return luma, rgb
+
+
+def luma_to_index(luma, n, gamma=1.0, brightness=0, contrast=False,
+                  state=None, alpha=0.15):
+    """Map a luma array to ramp indices.
+
+    brightness  : constant added to luminance.
+    contrast    : stretch the 2nd..98th luminance percentiles to full range so
+                  dark footage becomes visible. Levels are smoothed over time
+                  via `state` to avoid frame-to-frame pulsing.
+    gamma       : <1 lifts shadows, >1 deepens them.
+    """
+    l = luma
+    if brightness:
+        l = l + brightness
+    if contrast:
+        lo = float(np.percentile(l, 2.0))
+        hi = float(np.percentile(l, 98.0))
+        if state is not None:
+            if state.get("lo") is None:
+                state["lo"], state["hi"] = lo, hi
+            else:
+                state["lo"] += alpha * (lo - state["lo"])
+                state["hi"] += alpha * (hi - state["hi"])
+            lo, hi = state["lo"], state["hi"]
+        rng = hi - lo
+        if rng < 1.0:
+            rng = 1.0
+        l = (l - lo) * (255.0 / rng)
+    l = np.clip(l, 0.0, 255.0)
+    if gamma != 1.0:
+        l = 255.0 * np.power(l / 255.0, gamma)
+    idx = (l * (n / 255.0)).astype(np.int32)
+    np.clip(idx, 0, n, out=idx)
+    return idx
+
+
 def make_luma_index(buf, cols, rows, n):
-    """Return an (rows x cols) int array of ramp indices, plus the rgb array."""
-    a = np.frombuffer(buf, dtype=np.uint8).reshape(rows, cols, 3).astype(np.int32)
-    # Integer luminance approximation (0.299, 0.587, 0.114 scaled by 256).
-    luma = (a[:, :, 0] * 77 + a[:, :, 1] * 150 + a[:, :, 2] * 29) >> 8
-    idx = (luma * n) // 255
-    return idx, a
+    """Backwards-compatible helper: plain luma -> (idx, rgb). Used by tools."""
+    luma, rgb = frame_arrays(buf, cols, rows)
+    return luma_to_index(luma, n), rgb
 
 
-def render_mono(buf, cols, rows, ramp_bytes, n):
-    idx, _ = make_luma_index(buf, cols, rows, n)
+def render_mono(idx, ramp_bytes):
     chars = ramp_bytes[idx]  # rows x cols of uint8 ascii codes
-    lines = [chars[y].tobytes().decode("latin-1") for y in range(rows)]
-    return "\n".join(lines)
+    return "\n".join(chars[y].tobytes().decode("latin-1")
+                     for y in range(idx.shape[0]))
 
 
-def render_color(buf, cols, rows, ramp, n):
-    idx, a = make_luma_index(buf, cols, rows, n)
+def render_color(idx, rgb, ramp):
     idx_l = idx.tolist()
-    rgb_l = a.tolist()
+    rgb_l = rgb.tolist()
     parts = []
     ap = parts.append
     last = None
-    for y in range(rows):
-        ridx = idx_l[y]
-        rrgb = rgb_l[y]
-        for x in range(cols):
-            px = rrgb[x]
+    for ridx, rrgb in zip(idx_l, rgb_l):
+        for ci, px in zip(ridx, rrgb):
             if px != last:
                 ap("%s38;2;%d;%d;%dm" % (CSI, px[0], px[1], px[2]))
                 last = px
-            ap(ramp[ridx[x]])
+            ap(ramp[ci])
         ap("\n")
     return "".join(parts)
 
@@ -332,6 +368,8 @@ def play(args, ffmpeg_exe, path, tmpdir):
 
     frame_interval = 1.0 / target_fps
     out = sys.stdout.buffer
+    level_state = {"lo": None, "hi": None}
+    use_contrast = not args.no_contrast
 
     if wav:
         AUDIO.start(wav)
@@ -352,10 +390,14 @@ def play(args, ffmpeg_exe, path, tmpdir):
         if delay > 0:
             time.sleep(delay)
 
+        luma, rgb = frame_arrays(buf, cols, rows)
+        idx = luma_to_index(luma, n, gamma=args.gamma,
+                            brightness=args.brightness, contrast=use_contrast,
+                            state=level_state)
         if args.mono:
-            frame = render_mono(buf, cols, rows, ramp_bytes, n)
+            frame = render_mono(idx, ramp_bytes)
         else:
-            frame = render_color(buf, cols, rows, ramp, n)
+            frame = render_color(idx, rgb, ramp)
 
         out.write((HOME + frame + RESET).encode("utf-8"))
         out.flush()
@@ -385,6 +427,13 @@ def main(argv=None):
                    help="Cap framerate when using source fps (default 30).")
     p.add_argument("--char-aspect", type=float, default=0.5,
                    help="Cell width/height ratio correction (default 0.5).")
+    p.add_argument("--gamma", type=float, default=1.0,
+                   help="Gamma: <1 brightens shadows (try 0.6 for dark films).")
+    p.add_argument("--brightness", type=int, default=0,
+                   help="Add a constant to luminance (-255..255).")
+    p.add_argument("--no-contrast", action="store_true",
+                   help="Disable the default auto-contrast (per-frame levels "
+                        "stretch that makes dark footage visible).")
     p.add_argument("--no-audio", action="store_true", help="Disable audio.")
     p.add_argument("--loop", action="store_true", help="Replay until Ctrl+C.")
     args = p.parse_args(argv)

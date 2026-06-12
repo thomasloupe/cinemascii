@@ -88,8 +88,15 @@ Or call Python directly:
 | `--fps N` | Force a target framerate (default: source fps). |
 | `--max-fps N` | Cap framerate when using source fps (default 30). |
 | `--char-aspect F` | Cell width/height correction (default 0.5). |
+| `--gamma G` | `<1` brightens shadows (try `0.6` for dark films). |
+| `--brightness N` | Add a constant to luminance (`-255..255`). |
+| `--no-contrast` | Disable the default auto-contrast. |
 | `--no-audio` | Disable audio. |
 | `--loop` | Replay until Ctrl+C. |
+
+**Auto-contrast is on by default:** each frame's brightness is stretched to the
+full range (with temporal smoothing) so dark footage stays visible. Disable it
+with `--no-contrast` if you want the raw, literal brightness.
 
 ## Make your own demo GIF
 
@@ -111,6 +118,10 @@ produced the banner above). It needs Pillow:
   `--mono` (mono is fully vectorised and much faster).
 - **Aspect looks squashed/stretched?** Tune `--char-aspect` for your font
   (0.5 is a good default; try 0.45–0.55).
+- **Dark films (e.g. The Matrix)?** Auto-contrast already helps; push further
+  with `--gamma 0.6` or `--brightness 30`. Note that small on-screen text
+  (subtitles, UI) can't survive terminal resolution — shapes and faces read,
+  fine print doesn't.
 - Press **Ctrl+C** to stop; the cursor and colours are restored on exit.
 
 ## Requirements
