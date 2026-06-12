@@ -1,0 +1,91 @@
+# cinemascii
+
+Play **any movie** in your terminal, rebuilt entirely out of ASCII characters.
+Every frame is decoded, scaled, and converted to ASCII glyphs chosen by pixel
+brightness — in colour (ANSI truecolour) or classic monochrome — with the
+movie's audio playing in sync.
+
+```
+        :]]]]]]][)jf\\\\\\\1I::::::::x########oCXXXXXXXvnU0OOOOOOO#$$$$$$$$$
+        :]]]]]}\cCr\\\\\\\\1I::::::::x########oCXXXXXXXXn{/cQOOOOO#$$$$$$$$$
+        :]]]}/X0O0r\\\\\\\\1I::::::::x########oCXXXXXXXXx[][(cQOOO#$$$$$$$$$
+```
+
+## How it works
+
+- **Decoding/scaling:** a bundled `ffmpeg` (via `imageio-ffmpeg`) decodes the
+  video and scales each frame straight down to the terminal grid size, then
+  pipes raw RGB frames to the player. No system ffmpeg install required.
+- **ASCII conversion:** `numpy` maps each pixel's luminance to a character on a
+  brightness ramp. In colour mode each glyph is tinted with the pixel's real
+  RGB via `\x1b[38;2;r;g;bm`, with run-length compression so unchanged colours
+  aren't re-emitted.
+- **Audio:** the audio track is extracted to a temp WAV and played in sync with
+  `winsound` (Windows). Frames are timed against a clock; if rendering falls
+  behind, frames are dropped to keep audio aligned.
+- **URLs:** `yt-dlp` downloads YouTube/other links to a temp file first, then
+  plays them like any local file.
+
+## Setup
+
+Already set up in this folder (a `.venv` with the dependencies). To recreate
+elsewhere:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements.txt
+```
+
+## Usage
+
+From PowerShell or cmd in this folder:
+
+```powershell
+# Local file, colour + synced audio (defaults)
+.\play.cmd "C:\path\to\movie.mp4"
+
+# YouTube / URL
+.\play.cmd "https://youtu.be/dQw4w9WgXcQ"
+
+# Monochrome, fixed width, finer ramp
+.\play.cmd movie.mkv --mono -w 100 --charset detailed
+
+# No audio, force 15 fps
+.\play.cmd movie.mp4 --no-audio --fps 15
+```
+
+Or call Python directly:
+
+```powershell
+.\.venv\Scripts\python asciimovie.py movie.mp4 [options]
+```
+
+### Options
+
+| Option | Description |
+| --- | --- |
+| `--mono` | Monochrome grayscale ASCII (default is colour). |
+| `-w, --width N` | Max columns (default: terminal width). |
+| `-H, --height N` | Max rows (default: terminal height). |
+| `--charset {standard,detailed,blocks}` | Brightness ramp. |
+| `--fps N` | Force a target framerate (default: source fps). |
+| `--max-fps N` | Cap framerate when using source fps (default 30). |
+| `--char-aspect F` | Cell width/height correction (default 0.5). |
+| `--no-audio` | Disable audio. |
+| `--loop` | Replay until Ctrl+C. |
+
+## Tips
+
+- **Use a fast terminal.** Windows Terminal handles truecolour + high refresh
+  far better than the legacy `console`. Maximise the window and use a small
+  font for more "resolution".
+- **If colour mode stutters** on large windows, shrink with `-w 120` or use
+  `--mono` (mono is fully vectorised and much faster).
+- **Aspect looks squashed/stretched?** Tune `--char-aspect` for your font
+  (0.5 is a good default; try 0.45–0.55).
+- Press **Ctrl+C** to stop; the cursor and colours are restored on exit.
+
+## Requirements
+
+- Windows (for synced audio via `winsound`; video-only runs anywhere).
+- Python 3.9+ (tested on 3.14).

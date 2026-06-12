@@ -1,0 +1,19 @@
+# Virtual environment
+.venv/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Temp render dumps / extracted audio
+*.ansi
+frames_*.txt
+stats_*.txt
+asciimovie_audio.wav
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
