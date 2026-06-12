@@ -169,6 +169,15 @@ def fit_grid(src_w, src_h, max_cols, max_rows, char_aspect):
     return cols, rows
 
 
+def compute_grid(args, src_w, src_h, term):
+    """Grid for the current terminal, honouring --width/--height as caps."""
+    max_cols = min(args.width, term.columns) if args.width else term.columns
+    max_rows = (min(args.height, term.lines - 1) if args.height
+                else term.lines - 1)
+    return fit_grid(src_w, src_h, max(1, max_cols), max(1, max_rows),
+                    args.char_aspect)
+
+
 # --------------------------------------------------------------------------- #
 # Input resolution
 # --------------------------------------------------------------------------- #
@@ -228,11 +237,17 @@ def extract_audio(ffmpeg_exe: str, path: str, tmpdir: str):
     return None
 
 
-def frame_reader(ffmpeg_exe, path, cols, rows, fps):
-    """Yield raw rgb24 frame bytes scaled to cols x rows at the given fps."""
+def frame_reader(ffmpeg_exe, path, cols, rows, fps, start=0.0):
+    """Yield raw rgb24 frame bytes scaled to cols x rows at the given fps.
+
+    `start` seeks that many seconds into the source (fast keyframe seek), used
+    to resume after a resize without restarting the movie from the beginning.
+    """
     frame_bytes = cols * rows * 3
-    cmd = [
-        ffmpeg_exe, "-nostdin", "-loglevel", "error",
+    cmd = [ffmpeg_exe, "-nostdin", "-loglevel", "error"]
+    if start > 0:
+        cmd += ["-ss", f"{start:.3f}"]
+    cmd += [
         "-i", path,
         "-an",
         "-vf", f"scale={cols}:{rows}:flags=bilinear",
@@ -346,9 +361,7 @@ def play(args, ffmpeg_exe, path, tmpdir):
         target_fps = 24.0
 
     term = shutil.get_terminal_size((100, 30))
-    max_cols = args.width if args.width else term.columns
-    max_rows = args.height if args.height else (term.lines - 1)
-    cols, rows = fit_grid(src_w, src_h, max_cols, max_rows, args.char_aspect)
+    cols, rows = compute_grid(args, src_w, src_h, term)
 
     ramp = RAMPS[args.charset]
     n = len(ramp) - 1
@@ -370,6 +383,7 @@ def play(args, ffmpeg_exe, path, tmpdir):
     out = sys.stdout.buffer
     level_state = {"lo": None, "hi": None}
     use_contrast = not args.no_contrast
+    allow_resize = not args.no_resize
 
     if wav:
         AUDIO.start(wav)
@@ -377,31 +391,62 @@ def play(args, ffmpeg_exe, path, tmpdir):
 
     rendered = 0
     dropped = 0
-    for i, buf in enumerate(frame_reader(ffmpeg_exe, path, cols, rows, target_fps)):
-        target = t0 + i * frame_interval
-        now = time.perf_counter()
+    cur_term = (term.columns, term.lines)
+    pending = None          # a candidate new size we're waiting to settle
+    pending_since = 0.0
 
-        # If we're badly behind, drop this frame to keep audio in sync.
-        if i > 0 and now > target + frame_interval * 1.5:
-            dropped += 1
-            continue
-
-        delay = target - now
-        if delay > 0:
-            time.sleep(delay)
-
-        luma, rgb = frame_arrays(buf, cols, rows)
-        idx = luma_to_index(luma, n, gamma=args.gamma,
-                            brightness=args.brightness, contrast=use_contrast,
-                            state=level_state)
-        if args.mono:
-            frame = render_mono(idx, ramp_bytes)
-        else:
-            frame = render_color(idx, rgb, ramp)
-
-        out.write((HOME + frame + RESET).encode("utf-8"))
+    # Outer loop: each pass decodes from the current playback position at the
+    # current grid. A settled resize breaks the inner loop and re-enters here,
+    # re-seeking so the movie continues from where it is (audio keeps playing).
+    while True:
+        seek = max(0.0, time.perf_counter() - t0)
+        out.write((CLEAR + HOME).encode("utf-8"))  # wipe stale cells on reflow
         out.flush()
-        rendered += 1
+        restart = False
+        reader = frame_reader(ffmpeg_exe, path, cols, rows, target_fps,
+                              start=seek)
+        for k, buf in enumerate(reader):
+            now = time.perf_counter()
+            target = t0 + seek + k * frame_interval
+
+            if k > 0 and now > target + frame_interval * 1.5:
+                dropped += 1  # behind the audio clock -> drop to catch up
+            else:
+                delay = target - now
+                if delay > 0:
+                    time.sleep(delay)
+                luma, rgb = frame_arrays(buf, cols, rows)
+                idx = luma_to_index(luma, n, gamma=args.gamma,
+                                    brightness=args.brightness,
+                                    contrast=use_contrast, state=level_state)
+                if args.mono:
+                    frame = render_mono(idx, ramp_bytes)
+                else:
+                    frame = render_color(idx, rgb, ramp)
+                out.write((HOME + frame + RESET).encode("utf-8"))
+                out.flush()
+                rendered += 1
+
+            # Detect a *settled* terminal resize, then reflow.
+            if allow_resize:
+                ts = shutil.get_terminal_size((100, 30))
+                size = (ts.columns, ts.lines)
+                if size != cur_term:
+                    if size != pending:
+                        pending, pending_since = size, now
+                    elif now - pending_since > 0.25:  # stopped dragging
+                        cur_term = size
+                        pending = None
+                        nc, nr = compute_grid(args, src_w, src_h, ts)
+                        if (nc, nr) != (cols, rows):
+                            cols, rows = nc, nr
+                            restart = True
+                            break
+                else:
+                    pending = None
+
+        if not restart:
+            break  # movie ended
 
     stop_audio()
     return rendered, dropped, cols, rows, target_fps
@@ -435,6 +480,9 @@ def main(argv=None):
                    help="Disable the default auto-contrast (per-frame levels "
                         "stretch that makes dark footage visible).")
     p.add_argument("--no-audio", action="store_true", help="Disable audio.")
+    p.add_argument("--no-resize", action="store_true",
+                   help="Lock the grid to the startup size instead of "
+                        "reflowing when the terminal is resized.")
     p.add_argument("--loop", action="store_true", help="Replay until Ctrl+C.")
     args = p.parse_args(argv)
 

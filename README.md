@@ -92,6 +92,7 @@ Or call Python directly:
 | `--brightness N` | Add a constant to luminance (`-255..255`). |
 | `--no-contrast` | Disable the default auto-contrast. |
 | `--no-audio` | Disable audio. |
+| `--no-resize` | Lock the grid to the startup size (don't reflow on resize). |
 | `--loop` | Replay until Ctrl+C. |
 
 **Auto-contrast is on by default:** each frame's brightness is stretched to the
@@ -114,6 +115,12 @@ produced the banner above). It needs Pillow:
   alacritty, WezTerm, iTerm2, GNOME Terminal) handle truecolour + high refresh
   far better than legacy consoles. Maximise the window and use a small font for
   more "resolution".
+- **Live resizing.** The picture reflows to fit when you resize the window
+  (debounced — it re-seeks the decoder so playback continues from where it is,
+  audio uninterrupted). This needs a terminal whose size Python can read:
+  Windows Terminal, conhost, and Unix terminals work. If resizing doesn't
+  reflow (e.g. under Git Bash's mintty), run it in Windows Terminal, or pass
+  `--no-resize` to lock the size.
 - **If colour mode stutters** on large windows, shrink with `-w 120` or use
   `--mono` (mono is fully vectorised and much faster).
 - **Aspect looks squashed/stretched?** Tune `--char-aspect` for your font
