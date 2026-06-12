@@ -5,11 +5,11 @@ Every frame is decoded, scaled, and converted to ASCII glyphs chosen by pixel
 brightness — in colour (ANSI truecolour) or classic monochrome — with the
 movie's audio playing in sync.
 
-```
-        :]]]]]]][)jf\\\\\\\1I::::::::x########oCXXXXXXXvnU0OOOOOOO#$$$$$$$$$
-        :]]]]]}\cCr\\\\\\\\1I::::::::x########oCXXXXXXXXn{/cQOOOOO#$$$$$$$$$
-        :]]]}/X0O0r\\\\\\\\1I::::::::x########oCXXXXXXXXx[][(cQOOO#$$$$$$$$$
-```
+![cinemascii — an animated Mandelbrot zoom playing as coloured ASCII](demo.gif)
+
+> The GIF above is a sample clip rendered to coloured ASCII with
+> [`tools/make_demo_gif.py`](tools/make_demo_gif.py). In a real terminal it runs
+> at full size with synced audio.
 
 ## How it works
 
@@ -73,6 +73,16 @@ Or call Python directly:
 | `--char-aspect F` | Cell width/height correction (default 0.5). |
 | `--no-audio` | Disable audio. |
 | `--loop` | Replay until Ctrl+C. |
+
+## Make your own demo GIF
+
+`tools/make_demo_gif.py` renders any clip to a coloured-ASCII GIF (it's what
+produced the banner above). It needs Pillow:
+
+```powershell
+.\.venv\Scripts\python -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python tools\make_demo_gif.py input.mp4 out.gif --cols 72 --fps 12 --seconds 3 --charset detailed
+```
 
 ## Tips
 

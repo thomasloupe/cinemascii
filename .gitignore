@@ -12,6 +12,10 @@ frames_*.txt
 stats_*.txt
 asciimovie_audio.wav
 
+# Regenerable demo scratch (demo.gif itself IS committed)
+demo_src.mp4
+demo_frame.png
+
 # OS / editor
 .DS_Store
 Thumbs.db
