@@ -32,8 +32,16 @@ Already set up in this folder (a `.venv` with the dependencies). To recreate
 elsewhere:
 
 ```powershell
+# Windows (PowerShell)
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements.txt
+```
+
+```bash
+# Linux / macOS
+python3 -m venv .venv
+./.venv/bin/python -m pip install -r requirements.txt
+chmod +x play.sh
 ```
 
 ## Usage
@@ -54,10 +62,19 @@ From PowerShell or cmd in this folder:
 .\play.cmd movie.mp4 --no-audio --fps 15
 ```
 
+On **Linux/macOS** use `./play.sh` instead of `.\play.cmd`:
+
+```bash
+./play.sh movie.mp4                 # colour + synced audio
+./play.sh "https://youtu.be/<id>"
+./play.sh movie.mkv --mono -w 120 --charset detailed
+```
+
 Or call Python directly:
 
 ```powershell
-.\.venv\Scripts\python asciimovie.py movie.mp4 [options]
+.\.venv\Scripts\python asciimovie.py movie.mp4 [options]      # Windows
+./.venv/bin/python  asciimovie.py movie.mp4 [options]         # Linux/macOS
 ```
 
 ### Options
@@ -86,9 +103,10 @@ produced the banner above). It needs Pillow:
 
 ## Tips
 
-- **Use a fast terminal.** Windows Terminal handles truecolour + high refresh
-  far better than the legacy `console`. Maximise the window and use a small
-  font for more "resolution".
+- **Use a fast terminal.** Modern terminals (Windows Terminal, kitty,
+  alacritty, WezTerm, iTerm2, GNOME Terminal) handle truecolour + high refresh
+  far better than legacy consoles. Maximise the window and use a small font for
+  more "resolution".
 - **If colour mode stutters** on large windows, shrink with `-w 120` or use
   `--mono` (mono is fully vectorised and much faster).
 - **Aspect looks squashed/stretched?** Tune `--char-aspect` for your font
@@ -97,5 +115,13 @@ produced the banner above). It needs Pillow:
 
 ## Requirements
 
-- Windows (for synced audio via `winsound`; video-only runs anywhere).
-- Python 3.9+ (tested on 3.14).
+- **Python 3.9+** — tested on Windows (CPython 3.14) and Linux (CPython 3.13).
+- Runs on **Windows, Linux, and macOS**. The video path is identical on all
+  three (bundled ffmpeg + numpy + ANSI escapes).
+- **Audio** is played per-platform and degrades gracefully to video-only if no
+  player is found:
+  - **Windows:** `winsound` — built in, nothing to install.
+  - **macOS:** `afplay` — built in.
+  - **Linux:** the first of `ffplay`, `paplay`, `aplay`, or sox `play` that is
+    installed. Most desktops already have `paplay`/`aplay`; `ffplay` ships with
+    a system `ffmpeg`.

@@ -6,7 +6,8 @@ Every frame of the video is rebuilt out of ASCII characters chosen by pixel
 brightness. In colour mode each glyph is tinted with the pixel's real colour
 via ANSI truecolour escapes; in --mono mode it's classic grayscale ASCII.
 
-Audio is extracted to a temp WAV and played in sync (Windows winsound).
+Audio is extracted to a temp WAV and played in sync (winsound on Windows;
+ffplay / paplay / aplay / afplay elsewhere).
 Video decoding + scaling is done by a bundled ffmpeg (imageio-ffmpeg), so
 nothing needs to be installed system-wide.
 
@@ -31,11 +32,7 @@ import time
 import numpy as np
 import imageio_ffmpeg
 
-try:
-    import winsound  # stdlib, Windows only
-    HAVE_WINSOUND = True
-except ImportError:
-    HAVE_WINSOUND = False
+# Audio is played per-platform; see AudioPlayer / find_audio_player below.
 
 
 # Brightness ramps, ordered dark -> light. All strictly ASCII.
@@ -83,12 +80,74 @@ def restore_terminal() -> None:
         pass
 
 
-def stop_audio() -> None:
-    if HAVE_WINSOUND:
+def find_audio_player():
+    """Find a way to play a WAV on this platform.
+
+    Returns (kind_or_exe, prefix_args). 'winsound' means use the stdlib module;
+    otherwise the first value is a path to an external player executable.
+    Returns (None, None) if nothing is available.
+    """
+    if os.name == "nt":
         try:
-            winsound.PlaySound(None, winsound.SND_PURGE)
+            import winsound  # noqa: F401  (stdlib, Windows only)
+            return "winsound", []
+        except ImportError:
+            pass
+    # Unix: probe common players in order of preference.
+    candidates = (
+        ("ffplay", ["-nodisp", "-autoexit", "-loglevel", "quiet"]),  # ffmpeg
+        ("paplay", []),   # PulseAudio / PipeWire
+        ("aplay",  ["-q"]),  # ALSA
+        ("afplay", []),   # macOS built-in
+        ("play",   ["-q"]),  # sox
+    )
+    for cmd, pre in candidates:
+        exe = shutil.which(cmd)
+        if exe:
+            return exe, pre
+    return None, None
+
+
+class AudioPlayer:
+    """Start/stop async audio playback in a platform-appropriate way."""
+
+    def __init__(self):
+        self._kind = None
+        self._proc = None
+
+    def start(self, wav):
+        player, pre = find_audio_player()
+        if not player:
+            return None
+        if player == "winsound":
+            import winsound
+            winsound.PlaySound(wav, winsound.SND_FILENAME | winsound.SND_ASYNC)
+            self._kind = "winsound"
+        else:
+            self._proc = subprocess.Popen(
+                [player, *pre, wav],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self._kind = "proc"
+        return player
+
+    def stop(self):
+        try:
+            if self._kind == "winsound":
+                import winsound
+                winsound.PlaySound(None, winsound.SND_PURGE)
+            elif self._kind == "proc" and self._proc:
+                self._proc.terminate()
         except Exception:
             pass
+        self._kind = None
+        self._proc = None
+
+
+AUDIO = AudioPlayer()
+
+
+def stop_audio() -> None:
+    AUDIO.stop()
 
 
 def fit_grid(src_w, src_h, max_cols, max_rows, char_aspect):
@@ -261,11 +320,12 @@ def play(args, ffmpeg_exe, path, tmpdir):
 
     # Audio
     wav = None
-    if not args.no_audio and HAVE_WINSOUND:
-        wav = extract_audio(ffmpeg_exe, path, tmpdir)
-    elif not args.no_audio and not HAVE_WINSOUND:
-        print("(audio playback only supported on Windows; running video-only)",
-              file=sys.stderr)
+    if not args.no_audio:
+        if find_audio_player()[0]:
+            wav = extract_audio(ffmpeg_exe, path, tmpdir)
+        else:
+            print("(no audio player found; running video-only. On Linux install "
+                  "ffplay, paplay, aplay, or sox 'play')", file=sys.stderr)
 
     sys.stdout.write(HIDE_CURSOR + CLEAR + HOME)
     sys.stdout.flush()
@@ -274,7 +334,7 @@ def play(args, ffmpeg_exe, path, tmpdir):
     out = sys.stdout.buffer
 
     if wav:
-        winsound.PlaySound(wav, winsound.SND_FILENAME | winsound.SND_ASYNC)
+        AUDIO.start(wav)
     t0 = time.perf_counter()
 
     rendered = 0
